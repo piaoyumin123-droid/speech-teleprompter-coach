@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
+<title>韩语发表语音提词器 & AI 打分教练</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --surface: #131b2c;
+    --surface-2: #1b263d;
+    --border: #263552;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --font-size: 30px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "PingFang SC", "Malgun Gothic", sans-serif;
+    overflow: hidden;
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* 顶部控制栏 */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 10px 18px;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    flex-shrink: 0; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-dot {
+    width: 11px; height: 11px; border-radius: 50%; background: var(--muted);
+    transition: all 0.2s;
+  }
+  .brand-dot.live { background: var(--red); box-shadow: 0 0 12px var(--red); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .brand h1 { font-size: 15px; margin: 0; font-weight: 700; letter-spacing: 0.2px; }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  button, select {
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 12px; font-size: 13px; cursor: pointer;
+    transition: all 0.15s; font-family: inherit;
+  }
+  button:hover, select:hover { border-color: var(--accent); }
+  button.primary { background: #0284c7; border-color: #0ea5e9; font-weight: 700; }
+  button.primary:hover { background: #0369a1; }
+  button.danger { background: #b91c1c; border-color: #ef4444; font-weight: 700; }
+  button.danger:hover { background: #991b1b; }
+  button.active-toggle { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* 实时状态仪表条 */
+  .status-strip {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; padding: 8px 18px;
+    background: #0f172a; border-bottom: 1px solid var(--border);
+    font-size: 12.5px; color: var(--muted); flex-shrink: 0;
+  }
+  .metrics-inline { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .metric-pill strong { color: var(--text); font-weight: 700; margin-left: 4px; }
+  .vu-wrap { display: flex; align-items: center; gap: 8px; }
+  .vu-bar-bg { width: 110px; height: 8px; background: #1e293b; border-radius: 99px; overflow: hidden; }
+  .vu-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green), var(--amber), var(--red)); transition: width 0.08s linear; }
+  .live-transcript {
+    flex: 1; min-width: 180px; max-width: 460px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 10px; color: var(--accent); font-size: 12.5px;
+  }
+
+  /* 主体提词区 */
+  .main-stage {
+    position: relative; flex: 1; overflow-y: auto; scroll-behavior: smooth;
+    padding: 22vh 10vw 42vh 10vw;
+  }
+  .main-stage.mirrored { transform: scaleX(-1); }
+  .focus-guide {
+    pointer-events: none; position: fixed; left: 0; right: 0; top: 40%;
+    height: 2px; background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.25), transparent);
+    z-index: 1;
+  }
+
+  .slide-divider {
+    display: flex; align-items: center; gap: 10px;
+    margin: 34px 0 12px 0; color: var(--accent);
+    font-size: 13.5px; font-weight: 700; letter-spacing: 0.4px;
+  }
+  .slide-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+  .line-card {
+    position: relative; z-index: 2;
+    padding: 16px 20px; margin-bottom: 12px;
+    border-radius: 12px; border: 1px solid transparent;
+    cursor: pointer; transition: all 0.22s ease;
+    opacity: 0.55;
+  }
+  .line-card:hover { background: rgba(255, 255, 255, 0.03); opacity: 0.85; }
+  .line-card.done { opacity: 0.34; }
+  .line-card.done .kr-text { color: #cbd5e1; }
+  .line-card.active {
+    opacity: 1; background: rgba(56, 189, 248, 0.11);
+    border-color: rgba(56, 189, 248, 0.6);
+    box-shadow: 0 8px 30px rgba(2, 132, 199, 0.18);
+    transform: scale(1.015);
+  }
+  .line-card.next-up { opacity: 0.78; }
+  .line-card.action-card {
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px dashed rgba(251, 191, 36, 0.45);
+    opacity: 0.9;
+  }
+  .line-card.action-card.active {
+    background: rgba(251, 191, 36, 0.16);
+    border-color: var(--amber);
+  }
+
+  .kr-text {
+    font-size: var(--font-size); line-height: 1.55; font-weight: 600;
+    word-break: keep-all; color: #ffffff;
+  }
+  .click-badge {
+    display: inline-block; font-size: 0.52em; vertical-align: middle;
+    background: #1d4ed8; color: #dbeafe; padding: 2px 7px; border-radius: 5px;
+    margin-right: 6px; font-weight: 700;
+  }
+  .speaker-badge {
+    display: inline-block; font-size: 0.5em; vertical-align: middle;
+    padding: 2px 8px; border-radius: 999px; margin-right: 7px;
+    font-weight: 700; border: 1px solid transparent; letter-spacing: 0.2px;
+  }
+  .slide-divider .speaker-badge { font-size: 12px; margin-left: 4px; margin-right: 0; }
+  .handoff-badge {
+    display: inline-block; font-size: 0.5em; vertical-align: middle;
+    background: rgba(251, 191, 36, 0.16); color: var(--amber);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    padding: 2px 8px; border-radius: 999px; margin-left: 8px; font-weight: 700;
+  }
+  .speaker-yumin { color: #38bdf8; background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); }
+  .speaker-kyungmin { color: #34d399; background: rgba(52, 211, 153, 0.16); border-color: rgba(52, 211, 153, 0.45); }
+  .speaker-jeongpyeong { color: #a78bfa; background: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.45); }
+  .line-card.role-yumin { border-left: 3px solid rgba(56, 189, 248, 0.65); }
+  .line-card.role-kyungmin { border-left: 3px solid rgba(52, 211, 153, 0.65); }
+  .line-card.role-jeongpyeong { border-left: 3px solid rgba(167, 139, 250, 0.65); }
+  .slash-sep { color: var(--accent); font-weight: 400; margin: 0 4px; opacity: 0.75; }
+  .w { transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease; border-radius: 4px; padding: 0 1px; }
+  .w.w-read { color: #67e8f9; opacity: 0.82; }
+  .w.w-now { border-bottom: 2px solid var(--accent); color: #ffffff; background: rgba(56, 189, 248, 0.16); }
+  .zh-text { font-size: 15px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+  .hide-zh .zh-text { display: none; }
+
+  .line-meta {
+    position: absolute; right: 14px; top: 10px;
+    font-size: 11px; color: var(--muted); display: flex; gap: 6px;
+  }
+  .tag-ok { color: var(--green); }
+  .tag-warn { color: var(--amber); }
+
+  /* 底部快捷键提示条 */
+  .footer-hint {
+    padding: 6px 18px; background: var(--surface); border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-shrink: 0;
+  }
+
+  /* 弹窗（打分报告 / 稿件编辑 / 历史记录） */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78);
+    backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center;
+    z-index: 50; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(880px, 96vw); max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 24px 26px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+  .modal-header {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 18px;
+  }
+  .modal-header h2 { margin: 0; font-size: 19px; }
+
+  .score-hero {
+    display: grid; grid-template-columns: 180px 1fr; gap: 22px; align-items: center;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px; margin-bottom: 18px;
+  }
+  .score-circle {
+    width: 148px; height: 148px; border-radius: 50%; margin: 0 auto;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border: 8px solid var(--accent); background: #0f172a;
+  }
+  .score-num { font-size: 46px; font-weight: 800; line-height: 1; }
+  .score-grade { font-size: 13px; color: var(--accent); margin-top: 4px; font-weight: 700; }
+
+  .dim-list { display: flex; flex-direction: column; gap: 10px; }
+  .dim-row { display: grid; grid-template-columns: 135px 1fr 68px; align-items: center; gap: 10px; font-size: 13px; }
+  .dim-bar-bg { height: 9px; background: #0f172a; border-radius: 99px; overflow: hidden; }
+  .dim-bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.5s ease; }
+
+  .report-section { margin-top: 18px; }
+  .report-section h3 { font-size: 15px; margin: 0 0 10px 0; color: var(--accent); }
+  .coach-list { margin: 0; padding-left: 18px; line-height: 1.7; font-size: 13.8px; color: #e2e8f0; }
+  .coach-list li { margin-bottom: 6px; }
+
+  .issue-card {
+    background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border);
+    border-left: 4px solid var(--amber); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 10px;
+  }
+  .issue-card.severe { border-left-color: var(--red); }
+  .issue-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .issue-badge { font-size: 11.5px; padding: 2px 8px; border-radius: 99px; background: rgba(251, 191, 36, 0.16); color: var(--amber); font-weight: 700; }
+  .issue-card.severe .issue-badge { background: rgba(248, 113, 113, 0.16); color: var(--red); }
+  .issue-orig { font-size: 14.5px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+  .issue-heard { font-size: 12.5px; color: var(--muted); }
+
+  textarea.script-editor {
+    width: 100%; min-height: 300px; background: #0f172a; color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    font-size: 14px; line-height: 1.65; font-family: inherit; resize: vertical;
+  }
+  .history-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 14px; border-radius: 10px; background: var(--surface-2);
+    border: 1px solid var(--border); margin-bottom: 8px; font-size: 13px;
+  }
+  @media (max-width: 720px) {
+    .score-hero { grid-template-columns: 1fr; }
+    .main-stage { padding: 16vh 5vw 36vh 5vw; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 顶部控制栏 -->
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-dot" id="liveDot"></div>
+      <h1>韩语发表提词器 & AI 打分教练</h1>
+    </div>
+    <div class="controls">
+      <select id="scriptPreset" title="切换演讲稿">
+        <option value="esg_report">사고와표현 · 대학 ESG 보고서 (5分钟精简版)</option>
+        <option value="healthlife">헬스라이프 · 팀 스파게팀 (16页 · 3人)</option>
+        <option value="subscription">발표와토의 · 구독 서비스 (15页 · 单人)</option>
+      </select>
+      <select id="slideRange" title="选择练习范围"></select>
+      <select id="sensitivitySelect" title="语音自动跳句灵敏度">
+        <option value="high" selected>跟读: 灵敏(推荐)</option>
+        <option value="normal">跟读: 标准</option>
+        <option value="strict">跟读: 稳健</option>
+      </select>
+      <button id="btnStart" class="primary">🎙️ 开始麦克风练习</button>
+      <button id="btnStop" class="danger" disabled>⏹ 结束并打分</button>
+      <button id="btnReset">↺ 重置</button>
+      <button id="btnFontMinus" title="减小字号">A-</button>
+      <button id="btnFontPlus" title="增大字号">A+</button>
+      <button id="btnToggleZh" class="active-toggle">中文</button>
+      <button id="btnEdit">✏️ 换稿</button>
+      <button id="btnHistory">📈 记录</button>
+    </div>
+  </div>
+
+  <!-- 实时监测仪表条 -->
+  <div class="status-strip">
+    <div class="metrics-inline">
+      <span class="metric-pill">状态:<strong id="statStatus">待机（点击开始练习）</strong></span>
+      <span class="metric-pill" id="speakerPill">角色:<strong id="statSpeaker">Developer</strong></span>
+      <span class="metric-pill">进度:<strong id="statProgress">1 / 1</strong></span>
+      <span class="metric-pill">用时:<strong id="statTimer">00:00</strong></span>
+      <span class="metric-pill">语速:<strong id="statCpm">-- 字/分</strong></span>
+      <span class="metric-pill">卡壳:<strong id="statStall">0 次</strong></span>
+      <div class="vu-wrap">
+        <span>音量</span>
+        <div class="vu-bar-bg"><div class="vu-bar-fill" id="vuFill"></div></div>
+      </div>
+    </div>
+    <div class="live-transcript" id="liveTranscript">实时识别字幕将显示在这里…</div>
+  </div>
+
+  <!-- 提词主区域 -->
+  <div class="focus-guide"></div>
+  <div class="main-stage" id="stage"></div>
+
+  <!-- 底部操作说明 -->
+  <div class="footer-hint">
+    <span>提示：点击任意句子可直接跳读；键盘 <strong>↓ / 空格</strong> 下一句，<strong>↑</strong> 上一句；推荐使用 <strong>Chrome</strong> 打开本页以获得最佳韩语语音识别。</span>
+    <span id="envTip">语音引擎检测中…</span>
+  </div>
+</div>
+
+<!-- 打分与教练报告弹窗 -->
+<div class="modal-backdrop" id="reportModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>📊 本次发表表现评分 & 教练指导</h2>
+      <button onclick="closeModal('reportModal')">关闭</button>
+    </div>
+    <div id="reportBody"></div>
+  </div>
+</div>
+
+<!-- 自定义稿件编辑弹窗 -->
+<div class="modal-backdrop" id="editModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>✏️ 编辑 / 粘贴自定义演讲稿</h2>
+      <button onclick="closeModal('editModal')">关闭</button>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin-top:0;">
+      每行一句韩语（支持用 <code># Slide标题 [角色名]</code> 分页与标角色）；也可以一键恢复当前选中的默认发表文。
+    </p>
+    <textarea class="script-editor" id="customScriptInput"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
+      <button id="btnRestoreDefault">恢复当前默认发表文</button>
+      <button id="btnApplyCustom" class="primary">应用这篇稿件</button>
+    </div>
+  </div>
+</div>
+
+<!-- 历史练习记录弹窗 -->
+<div class="modal-backdrop" id="historyModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>📈 历史练习记录</h2>
+      <div style="display:flex;gap:8px;">
+        <button id="btnClearHistory">清空记录</button>
+        <button onclick="closeModal('historyModal')">关闭</button>
+      </div>
+    </div>
+    <div id="historyBody"></div>
+  </div>
+</div>
+
+<script>
+// ==================== 1. 双剧本预置（默认《헬스라이프》16页 3人分工 + 保留原《발표와토의》） ====================
+const SCRIPT_PRESETS = {
+  esg_report: {
+    name: "사고와표현 · 대학 ESG 보고서 (评分表高分互动版)",
+    extraMin: 0,
+    idealMinRange: [4.2, 5.2],
+    ranges: [
+      { value: "all", label: "全篇练习 (1–4장 · 互动高分版)" },
+      { value: "1-2", label: "开场互动与现状 (1–3장)" },
+      { value: "3-3", label: "本论建议与收尾 (4장)" }
+    ],
+    slides: [
+      { slide: 1, title: "1. 개회·청중 상호작용 및 서론 (약 1분 20초)", lines: [
+        { kr: "안녕하십니까. 경영학과 Developer입니다.", zh: "大家好，我是经营学系Developer。（抬头微笑看大家）", click: false },
+        { kr: "발표를 시작하기 전에 하나 여쭤보겠습니다. / 여러분, 우리 성균관대 캠퍼스에 외국인 학생이 몇 퍼센트나 되는지 아십니까?", zh: "【互动拿分】发表前想问大家一个问题：各位知道成大校园里外国学生占百分之多少吗？（停1秒看听众）", click: false },
+        { kr: "2026년 대학알리미 공시 자료에 따르면 / 다섯 명 중 한 명꼴인 20.21%입니다.", zh: "【出处拿分】根据 2026 年大学信息公示资料，是每五人中就有一人的 20.21%。", click: false },
+        { kr: "오늘 저는 ‘외국인 유학생 관점에서 본 / 대학 이에스지 가이드라인 브이 1.0의 한계와 개선 방향’을 발표하겠습니다.", zh: "今天我发表《从外国留学生视角看〈大学 ESG 指南 V1.0〉的局限与改进方向》。", click: false },
+        { kr: "교육부 2026년 교육기본통계에 따르면 / 국내 외국인 유학생은 약 30만 7천 명까지 늘었습니다.", zh: "【出处拿分】据教育部 2026 年教育基本统计，韩国外国留学生已增至约 30 万 7 千人。", click: false },
+        { kr: "하지만 손윤희 외 2025년 연구가 지적했듯 / 어려운 한국어 공지, 비자 혼란, 주거 부담 같은 문제는 여전히 남아 있습니다.", zh: "【出处拿分】但正如孙允熙等 2025 年研究所指出的，晦涩的韩语公告、签证混乱、居住负担等问题依然存在。", click: false },
+        { kr: "이에 본 보고서는 현행 가이드라인의 한계를 살피고 / 보완 지표를 제안하고자 합니다.", zh: "因此本报告旨在探讨现行指南的局限并提出补全指标。", click: false }
+      ]},
+      { slide: 2, title: "2–3. 필요성과 한계·출처 제시 (약 1분 35초)", lines: [
+        { kr: "먼저 2장과 3장입니다.", zh: "首先是第 2 章和第 3 章。（抬头换气）", click: false },
+        { kr: "외국인 유학생도 똑같이 등록금을 내는 대학의 핵심 구성원입니다.", zh: "外国留学生也是同样交学费的大学核心成员。", click: false },
+        { kr: "그런데 가이드라인을 분석한 최부경 외 2023년 논문을 보면 / 88개 항목 어디에도 ‘외국인 유학생’이라는 말은 나오지 않습니다.", zh: "【出处拿分】但看分析该指南的崔 부경 等 2023 年论文，88 个项目中从未出现“外国留学生”一词。", click: false },
+        { kr: "사회 영역에 ‘소수집단 학생 지원 에스 3.5’ 한 줄만 있을 뿐입니다.", zh: "仅在社会领域有一行“少数群体学生支持 S3.5”。", click: false },
+        { kr: "1977년 캔터의 임계질량 이론에 따르면 / 한 집단이 15%를 넘으면 조직 정책에 영향을 주는 중요한 집단이 됩니다.", zh: "【出处拿分】根据 1977 年 Kanter 临界质量理论，某群体超过 15% 就会成为影响组织政策的重要群体。", click: false },
+        { kr: "제가 2025년 중앙일보 대학평가 상위 15개 대학의 / 2026년 대학알리미 공시 자료를 직접 분석해 보았습니다.", zh: "【出处拿分】我直接分析了 2025 年中央日报大学评价前 15 所高校的 2026 年大学信息公示资料。", click: false },
+        { kr: "그 결과 10개교, 즉 66.7%가 전체 외국인 비율 15%를 넘었고, / 성균관대를 포함한 6개교는 이미 20%를 넘겼습니다.", zh: "结果有 10 所（66.7%）外国学生比例超过 15%，包括成大在内的 6 所更已突破 20%。", click: false }
+      ]},
+      { slide: 3, title: "4. 보완 지표 제안 및 마무리 (약 2분 00초)", lines: [
+        { kr: "그렇다면 이 문제를 어떻게 해결해야 할까요? / 다음은 4장 보완 지표 제안입니다.", zh: "【互动过渡】那么该如何解决这个问题呢？接下来是第 4 章补全指标建议。（抬头看听众）", click: false },
+        { kr: "첫째, 사회 영역에 다국어 정보 접근성과 행정 상담 지표를 신설해야 합니다.", zh: "第一，在社会领域新设多语种信息获取与行政咨询指标。", click: false },
+        { kr: "수강신청, 장학금, 비자 같은 핵심 공지의 다국어 제공 비율과 / 학기별 상담 만족도를 평가하는 방식입니다.", zh: "评估选课、奖学金、签证等核心公告的多语提供率与每学期咨询满意度。", click: false },
+        { kr: "둘째, 입학 후 주거와 취업 연계 지원을 강화해야 합니다.", zh: "第二，强化入学后居住与就业衔接支持。", click: false },
+        { kr: "기숙사 배정 비율과 다국어 임대차 사기 예방 교육 이수율, / 그리고 비자·취업 통합 상담 건수를 함께 평가해야 합니다.", zh: "将宿舍分配率、多语种租房防诈教育完成率，以及签证就业综合咨询件数一并评估。", click: false },
+        { kr: "셋째, 지배구조 영역에서 유학생 대표의 학내 위원회 참여를 보장해야 합니다.", zh: "第三，在治理领域保障留学生代表参与校内委员会。", click: false },
+        { kr: "유학생 15% 초과 대학부터 등록금심의위원회 등에 유학생 대표가 참여하고 / 회의 자료를 미리 다국어로 제공하는지 점검해야 합니다.", zh: "从留学生超 15% 的高校起，检查学费审议委等是否有留学生代表及提前提供多语资料。", click: false },
+        { kr: "마지막으로 대학의 부담을 줄이기 위해 2단계 도입을 제안했습니다.", zh: "最后为减轻高校负担，我提出了两阶段导入方案。", click: false },
+        { kr: "1단계는 예산 부담이 적은 핵심 공지 다국어화와 주거 안전 교육부터 시작하고, / 2단계에서 통합 상담 창구와 위원회 참여를 의무화하는 방향입니다.", zh: "一阶段先做低预算的核心公告多语化和租房安全教育，二阶段再强制推行综合咨询窗口与委员会参与。", click: false },
+        { kr: "이상으로 서론과 본론 발표를 마치겠습니다. / 질문 있으시면 편하게 해 주십시오. 감사합니다.", zh: "【自信收尾】以上是我的绪论与本论发表，欢迎大家提问，谢谢！", click: false }
+      ]}
+    ]
+  },
+  healthlife: {
+    name: "헬스라이프 · 팀 스파게팀 (16页 · 3人)",
+    extraMin: 0,
+    idealMinRange: [4.5, 6.5],
+    ranges: [
+      { value: "all", label: "全员合练 (Slide 1–16)" },
+      { value: "speaker:Developer", label: "Developer (Slide 1–5)" },
+      { value: "speaker:박경민", label: "박경민 (Slide 6–10)" },
+      { value: "speaker:김정평", label: "김정평 (Slide 11–16)" }
+    ],
+    slides: [
+      { slide: 1, speaker: "Developer", title: "슬라이드 1 · 표지", lines: [
+        { kr: "안녕하십니까, 팀 스파게팀 Developer입니다.", zh: "大家好，我是 Spaghetteam 团队的Developer。", click: false },
+        { kr: "아이가 스마트폰을 내려놓고, / 부모가 직접 보고 믿는 하루를 만드는 브랜드 / 헬스라이프 발표를 시작하겠습니다.", zh: "下面开始发表——让孩子放下智能手机、让父母亲眼见证并信赖的一天，品牌「HealthLife」。", click: true }
+      ]},
+      { slide: 2, speaker: "Developer", title: "슬라이드 2 · 발표 순서와 팀 소개", lines: [
+        { kr: "저희 팀은 성균관대 최고의 교양 수업인 손자병법을 통해 / 창업실습 교육을 받은 Developer, 박경민, 김정평 3명이 모였습니다.", zh: "我们团队由通过Example University最佳通识课《孙子兵法》接受创业实习教育的Developer、朴景民、金正平三人组成。", click: false },
+        { kr: "오늘 발표는 문제와 우리의 답, / 사계절 자연 체험, / 그리고 사업 모델과 투자 요청 순으로 진행하겠습니다.", zh: "今天的发表将按「问题与我们的答案 → 四季自然体验 → 商业模式与投资请求」的顺序进行。", click: true }
+      ]},
+      { slide: 3, speaker: "Developer", title: "슬라이드 3 · 문제 1: 스크린 과의존", lines: [
+        { kr: "요즘 주말 식당이나 카페에서 / 아이들이 무엇을 하고 있는지 떠올려 보시기 바랍니다.", zh: "请大家回想一下，如今周末在餐厅或咖啡馆里，孩子们都在做什么。", click: false },
+        { kr: "과학기술정보통신부와 한국지능정보사회진흥원의 2025년 조사에서", zh: "在科学技术信息通信部与韩国智能信息社会振兴院的 2025 年调查中，", click: false },
+        { kr: "청소년의 43%, 유·아동의 26%가 / 스마트폰 과의존 위험군이었습니다.", zh: "43% 的青少年、26% 的婴幼儿及儿童处于智能手机过度依赖高风险群。", click: false },
+        { kr: "청소년은 2016년 30.6%에서 2025년 43%로 올랐습니다.", zh: "青少年比例从 2016 年的 30.6% 上升到了 2025 年的 43%。", click: false },
+        { kr: "숏폼과 게임의 즉각적인 자극에 아이들이 익숙해지고 있습니다.", zh: "孩子们正越来越习惯于短视频和游戏带来的即时刺激。", click: false },
+        { kr: "저희가 먼저 만나려는 핵심 타깃은 / 만 6~12세 초등학생입니다.", zh: "我们最先面向的核心目标群体是 6~12 周岁的小学生。", click: true }
+      ]},
+      { slide: 4, speaker: "Developer", title: "슬라이드 4 · 문제 2: 먹거리 불신", lines: [
+        { kr: "부모에게는 또 하나의 고민이 있습니다.", zh: "父母们还有另一个烦恼。", click: false },
+        { kr: "먹거리의 인증 표시는 온라인으로 조회할 수 있지만, / 그 농산물이 어떤 곳에서 어떻게 자랐는지는 직접 본 적이 없습니다.", zh: "虽然食品的认证标识可以在网上查到，但那些农产品究竟在什么地方、如何生长，父母从未亲眼见过。", click: false },
+        { kr: "서류는 확인할 수 있어도 / 실제 밭은 한 번도 본 적이 없는 것입니다.", zh: "虽然能查到书面资料，却从未亲眼见过真正的农田。", click: true }
+      ]},
+      { slide: 5, speaker: "Developer", title: "슬라이드 5 · 우리의 답: 헬스라이프", lines: [
+        { kr: "저희의 답은 이것입니다. / \"아이가 스마트폰을 내려놓고, 부모가 직접 보고 믿는 하루.\"", zh: "我们的答案就是这句话：「让孩子放下智能手机，让父母亲眼看见并信赖的一天。」", click: false },
+        { kr: "헬스라이프는 청정 자연 속에서 아이들이 뛰놀고, / 직접 키우고, 직접 요리해 먹는 사계절 체험 공간입니다.", zh: "HealthLife 是一个让孩子们在纯净大自然中奔跑玩耍、亲手种植并亲手烹饪食用的四季体验空间。", click: false },
+        { kr: "아이에게는 현실의 놀이터를, / 부모에게는 우리 먹거리가 자라는 환경을 눈으로 보는 경험을 드립니다.", zh: "我们为孩子提供现实中的游乐场，为父母提供亲眼见证食材生长环境的体验。", click: false },
+        { kr: "체험이 어떻게 이뤄지는지 / 박경민 발표자가 설명드리겠습니다.", zh: "下面由朴景民发表者为您说明具体体验流程。", click: true, handoff: "박경민" }
+      ]},
+      { slide: 6, speaker: "박경민", title: "슬라이드 6 · 체험 무대", lines: [
+        { kr: "팀 스파게팀, 박경민입니다.", zh: "我是 Spaghetteam 的朴景民。", click: false },
+        { kr: "저희의 무대는 인공적으로 만든 키즈카페가 아닙니다. / 계곡과 숲, 실제 농가가 어우러진 자연 속 공간입니다.", zh: "我们的舞台不是人工打造的儿童咖啡馆，而是溪谷、森林与真实农家交融的自然空间。", click: false },
+        { kr: "시냇물 소리, 풀벌레 소리, 흙냄새처럼 / 화면으로는 전달되지 않는 감각이 아이들의 오감을 깨웁니다.", zh: "溪水声、虫鸣声、泥土气息这些屏幕无法传递的感受，会唤醒孩子们的五感。", click: false },
+        { kr: "그동안 함께 온 부모님은 / 우리 먹거리가 자라는 환경을 직접 보게 됩니다.", zh: "与此同时，同行的父母可以亲眼看到我们食材生长的环境。", click: false },
+        { kr: "체험은 3단계입니다.", zh: "体验共分为 3 个阶段。", click: true }
+      ]},
+      { slide: 7, speaker: "박경민", title: "슬라이드 7 · 체험 1단계: 디지털 디톡스와 자연 탐험", lines: [
+        { kr: "첫째, 디지털 디톡스와 자연 탐험입니다.", zh: "第一阶段，数字排毒与自然探险。", click: false },
+        { kr: "입장하면 아이의 스마트폰은 보관함에 맡기고, / 활동량만 기록되는 아날로그 밴드를 착용합니다.", zh: "入场后，孩子的智能手机存入保管箱，并佩戴仅记录活动量的模拟手环。", click: false },
+        { kr: "맡기는 동안에도 보호자와의 연락은 끊기지 않습니다.", zh: "寄存期间，与监护人的联系也不会中断。", click: false },
+        { kr: "현장 연락 담당자가 상주하고, / 비상시에는 10분 이내에 보호자께 직접 연락드립니다.", zh: "现场配有常驻联络负责人，紧急情况下 10 分钟内直接联系监护人。", click: false },
+        { kr: "봄부터 가을까지는 계곡 관찰과 숲속 보물지도 탐험을 하고,", zh: "春夏秋三季开展溪谷观察与森林寻宝图探险，", click: false },
+        { kr: "한겨울과 장마철에는 온실 곤충 관찰과 목공예 같은 실내 프로그램으로 바꿔 / 일 년 내내 운영합니다.", zh: "严冬与梅雨季则切换为温室昆虫观察与木工艺等室内项目，全年运营。", click: false },
+        { kr: "체험 후에는 아이의 활동과 정서 상태를 기록한 / 오감 성장 리포트를 부모님께 드립니다.", zh: "体验结束后，我们会向父母提供记录孩子活动与情绪状态的「五感成长报告」。", click: true }
+      ]},
+      { slide: 8, speaker: "박경민", title: "슬라이드 8 · 체험 2단계: 흙과 불, 그리고 미식", lines: [
+        { kr: "둘째, 흙과 불, 그리고 미식입니다.", zh: "第二阶段，泥土、火焰与美食。", click: false },
+        { kr: "아이들이 밭과 온실에서 작물을 직접 수확하고 / 야외 화덕에서 직접 요리합니다.", zh: "孩子们在农田和温室亲手采摘作物，并在户外土窑里亲手烹饪。", click: false },
+        { kr: "직접 수확한 채소를 아이들이 더 잘 먹는지가 / 저희가 시범 운영에서 가장 먼저 검증할 과제입니다.", zh: "孩子们是否更爱吃自己亲手采摘的蔬菜，正是我们在试运营中最先要验证的课题。", click: true }
+      ]},
+      { slide: 9, speaker: "박경민", title: "슬라이드 9 · 체험 3단계: 내 이름이 새겨진 한 평의 밭", lines: [
+        { kr: "셋째, 내 이름이 새겨진 한 평의 밭입니다.", zh: "第三阶段，刻着我名字的一坪农田。", click: false },
+        { kr: "모든 아이에게 밭 한 구역을 분양하고 / 이름이 적힌 나무 팻말을 꽂아 줍니다.", zh: "为每个孩子分配一块田地，并插上写有孩子名字的木牌。", click: false },
+        { kr: "집에 돌아간 뒤에도 \"내 밭은 잘 자라고 있을까?\"라는 궁금증이 / 가족과 브랜드를 연결합니다.", zh: "回家之后，「我的那块田长得好吗？」这份好奇心，会把家庭与品牌持续连接在一起。", click: true }
+      ]},
+      { slide: 10, speaker: "박경민", title: "슬라이드 10 · 경쟁 차별점", lines: [
+        { kr: "기존 농촌 체험마을은 하루 방문으로 끝나고, / 유기농 정기배송에는 아이의 현장 체험이 없습니다.", zh: "现有的农村体验村只停留在单日游玩，而有机食品定期配送则缺少孩子的现场体验。", click: false },
+        { kr: "헬스라이프는 둘을 하나로 묶어 / 현장 체험이 정기 구독으로 이어지는 구조를 만듭니다.", zh: "HealthLife 将两者合二为一，打造从现场体验自然延伸到定期订阅的结构。", click: false },
+        { kr: "이 체험이 어떻게 사업으로 이어지는지 / 김정평 발표자가 말씀드리겠습니다.", zh: "下面由金正平发表者为大家介绍这套体验如何转化为商业模式。", click: true, handoff: "김정평" }
+      ]},
+      { slide: 11, speaker: "김정평", title: "슬라이드 11 · 사업 연결", lines: [
+        { kr: "팀 스파게팀, 김정평입니다.", zh: "我是 Spaghetteam 的金正平。", click: false },
+        { kr: "체험은 끝이 아니라 시작입니다.", zh: "体验不是终点，而是起点。", click: false },
+        { kr: "아이가 키운 한 평의 밭에서 나온 작물과", zh: "孩子种出的一坪农田作物，以及", click: false },
+        { kr: "그 재료로 만든 허브티, 키즈 간식 소포장이 / 가정으로 정기 배송됩니다.", zh: "用这些原料制成的花草茶、儿童小包装零食，会定期配送到家。", click: false },
+        { kr: "체험에서 직접 본 부모에게는 / 이 제품이 가장 이해하기 쉽습니다.", zh: "对于在体验中亲眼见证过的父母来说，这款产品最容易理解和信任。", click: false },
+        { kr: "광고 대신 방문 경험이 브랜드 신뢰가 되고, / 아이 이름이 들어간 한정판은 선물과 후기로 퍼집니다.", zh: "到访体验取代广告成为品牌信任，而印有孩子名字的限定版则通过送礼和口碑不断传播。", click: true }
+      ]},
+      { slide: 12, speaker: "김정평", title: "슬라이드 12 · 수익 구조 두 갈래", lines: [
+        { kr: "수익은 두 갈래입니다.", zh: "收入分为两条线。", click: false },
+        { kr: "체험비는 1인 3만 5천 원, / 가족 1팀 평균 8만 원입니다.", zh: "体验费每人 3 万 5 千韩元，每个家庭平均 8 万韩元。", click: false },
+        { kr: "제품 구독은 월 3만 9천 원이며, / 체험 가족의 10%가 구독으로 전환될 것으로 봅니다.", zh: "产品订阅为每月 3 万 9 千韩元，预计 10% 的体验家庭会转化为订阅用户。", click: false },
+        { kr: "이 숫자는 현재 계획 기준의 가정이며, / 학부모 설문과 시범 운영으로 검증하겠습니다.", zh: "这些数字是基于目前计划的假设，我们将通过家长问卷和试运营进行验证。", click: true }
+      ]},
+      { slide: 13, speaker: "김정평", title: "슬라이드 13 · 운영 원칙 4가지 및 파트너 현황", lines: [
+        { kr: "운영 원칙은 네 단어입니다. / 계절, 역량, 재고, 안전.", zh: "运营原则是四个词：季节、能力、库存、安全。", click: false },
+        { kr: "계절은 야외와 실내 프로그램 병행으로, / 역량은 농가·가공 분야별 파트너와의 분담 계획으로,", zh: "季节靠户外与室内项目并行应对，能力靠与农家及加工伙伴的分工计划应对，", click: false },
+        { kr: "재고는 선주문 기준 계약 재배와 위탁 가공으로 대응합니다.", zh: "库存靠预售订单制的契约种植与委托加工应对。", click: false },
+        { kr: "안전은 아이 8명당 인솔 인력 1명, / 매일 개장 전 점검, 월 1회 외부 점검, 배상책임보험으로 관리하며,", zh: "安全方面采取每 8 名儿童配 1 名带队人员、每日开园前检查、每月 1 次外部检查以及赔偿责任保险进行管理，", click: false },
+        { kr: "신고 대상 여부는 담당 기관에 확인하겠습니다.", zh: "是否属于申报对象将向主管部门确认。", click: false },
+        { kr: "현재 파트너 확보 현황은 / 협의 중 0곳, 확정 0곳입니다.", zh: "目前合作伙伴进展为：洽谈中 0 家、已确定 0 家。", click: true }
+      ]},
+      { slide: 14, speaker: "김정평", title: "슬라이드 14 · 확보한 근거와 검증 계획", lines: [
+        { kr: "지금까지 확보한 근거는 / 성균관대 손자병법 창업실습을 통한 3인 팀 구성과 사업 모델 설계,", zh: "目前掌握的依据包括：通过Example University《孙子兵法》创业实习组建的三人团队与商业模式设计，", click: false },
+        { kr: "그리고 2025년 스마트폰 과의존 국가 통계 및 기존 체험·구독 시장 구조 분석입니다.", zh: "以及 2025 年智能手机过度依赖国家统计和现有体验·订阅市场结构分析。", click: false },
+        { kr: "앞으로 학부모 수요 설문과 소규모 시범 운영을 통해 / 실제 채소 섭취 변화와 구독 전환율을 검증하겠습니다.", zh: "今后我们将通过家长需求问卷和小规模试运营，验证真实的蔬菜摄入变化与订阅转化率。", click: true }
+      ]},
+      { slide: 15, speaker: "김정평", title: "슬라이드 15 · 투자 요청", lines: [
+        { kr: "저희는 2억 원을 요청드립니다.", zh: "我们请求 2 亿韩元投资。", click: false },
+        { kr: "사용처는 체험 공간과 프로그램 45%, / 제품·구독 준비 30%, / 안전과 파트너 체계 25%입니다.", zh: "资金用途为：体验空间与项目 45%、产品与订阅筹备 30%、安全与合作体系 25%。", click: false },
+        { kr: "12개월 목표는 체험 가족 1,200팀, / 정기 구독자 120명이며,", zh: "12 个月目标是服务 1,200 组体验家庭、达成 120 名定期订阅用户，", click: false },
+        { kr: "단계별로 집행 내역과 실적을 보고드리겠습니다.", zh: "并将分阶段汇报资金使用明细与业绩。", click: true }
+      ]},
+      { slide: 16, speaker: "김정평", title: "슬라이드 16 · 마무리", lines: [
+        { kr: "우리 아이들이 스마트폰 대신 / 흙과 물, 불과 먹거리를 만나는 곳,", zh: "让我们的孩子放下智能手机，去遇见泥土、清水、火焰与食材的地方，", click: false },
+        { kr: "그 경험이 부모의 신뢰와 가족의 식탁으로 이어지는 곳을 / 헬스라이프가 만들겠습니다.", zh: "让这份体验延续为父母的信赖与家庭餐桌的地方——HealthLife 将把它变为现实。", click: false },
+        { kr: "경청해 주셔서 감사합니다.", zh: "感谢各位的聆听。", click: false }
+      ]}
+    ]
+  },
+  subscription: {
+    name: "발표와토의 · 구독 서비스 (15页 · 单人)",
+    extraMin: 2.5,
+    idealMinRange: [8.5, 11.8],
+    ranges: [
+      { value: "all", label: "全篇练习 (Slide 1–15)" },
+      { value: "1-5", label: "前段开场 (Slide 1–5)" },
+      { value: "6-10", label: "中段案例与互动 (Slide 6–10)" },
+      { value: "11-15", label: "后段分类与结尾 (Slide 11–15)" }
+    ],
+    slides: [
+      { slide: 1, title: "Slide 01 · 표지 (0:25)", lines: [
+        { kr: "안녕하십니까? / 경영학과 Developer입니다.", zh: "大家好，我是经营学系Developer。", click: false },
+        { kr: "혹시 무료 체험만 쓰고 끊으려고 했는데, / 나도 모르게 돈이 나간 적 있으신가요?", zh: "大家有没有试过只想用免费试用，却不知不觉被扣钱？", click: false },
+        { kr: "오늘은 ‘첫 달 100원의 그늘: 구독 서비스의 분류와 눈속임 대응’에 대해 발표하겠습니다.", zh: "今天我将以《首月 100 韩元的阴影：订阅服务的分类与暗黑模式应对》为主题进行发表。", click: true }
+      ]},
+      { slide: 2, title: "Slide 02 · 발표 순서 (0:25)", lines: [
+        { kr: "발표는 네 부분입니다.", zh: "发表分为四个部分。", click: false },
+        { kr: "먼저 짧은 영상으로 시작해 / 우리가 구독을 못 끊는 이유를 보겠습니다.", zh: "先从一段短视频开始，看看我们为什么退订不了。", click: true },
+        { kr: "그다음 간단한 해지 체험을 해 보고, / 세 가지 구독 종류를 정리할 예정입니다.", zh: "接着做个简单的退订体验，再整理成三种订阅类型。", click: true },
+        { kr: "마지막으로 올해 바뀐 법과 예방법을 말씀드리겠습니다.", zh: "最后介绍今年改的新法律和预防方法。", click: true }
+      ]},
+      { slide: 3, title: "Slide 03 · 도입 코미디 영상 (1:05)", lines: [
+        { kr: "먼저 28초짜리 짧은 영상입니다. / 말이 조금 빠르니까 화면만 편하게 봐 주세요.", zh: "先看一段 28 秒短视频。语速有点快，大家看画面就行。", click: false },
+        { kr: "▶ 화면/링크 클릭 → 영상 28초 재생 (播完按空格继续)", zh: "（播放 28 秒搞笑视频）", action: true },
+        { kr: "조금 과장된 영상이죠. / 하지만 우리 주변에서도 비슷한 일이 꽤 자주 생깁니다.", zh: "虽然有点夸张，但身边其实经常遇到类似的事。", click: false },
+        { kr: "가입할 때는 버튼 한 번이면 끝납니다. / 그런데 왜 끊을 때는 이렇게 복잡할까요? / 지금부터 이유를 보겠습니다.", zh: "注册时点一下就行，为什么退订这么复杂？下面来看看原因。", click: true }
+      ]},
+      { slide: 4, title: "Slide 04 · 구독 이용 3단계 (0:45)", lines: [
+        { kr: "구독은 시간 순서로 3단계로 나뉩니다.", zh: "订阅按时间顺序分为 3 个阶段。", click: false },
+        { kr: "1단계는 100원 체험입니다. / 처음에 싸게 써 보라고 하면서 카드 번호를 먼저 받습니다.", zh: "第 1 阶段是 100 韩元体验，先用低价吸引你绑卡。", click: true },
+        { kr: "2단계는 원래 요금으로 바뀌는 때입니다. / 체험이 끝나면 따로 묻지 않고 원래 돈이 그대로 빠져나갑니다.", zh: "第 2 阶段是变回原价，试用结束不问你就直接扣原价。", click: true },
+        { kr: "3단계는 자동 결제입니다. / 내가 직접 끊기 전까지 매달 연장됩니다.", zh: "第 3 阶段是自动扣款，自己手动取消前每个月都会续费。", click: true },
+        { kr: "중간 발표 때 기준이 겹친다는 의견을 받아, / 이번에는 시간 순서대로 3단계로 다시 정리했습니다.", zh: "期中发表时收到标准重叠的意见，这次按时间顺序重新整理为 3 阶段。", click: true }
+      ]},
+      { slide: 5, title: "Slide 05 · 실제 앱 사례: 멜론 · OTT (0:40)", lines: [
+        { kr: "우리가 많이 쓰는 멜론이나 OTT 앱이 대표적입니다.", zh: "大家常用的 Melon 或 OTT 软件很典型。", click: true },
+        { kr: "첫날에는 한 달만 쓰려고 / 100원으로 카드를 등록합니다.", zh: "第一天想着只用一个月，花 100 韩元绑了卡。", click: true },
+        { kr: "30일이 지나면 어떻게 될까요? / 큰 알림 없이 만 원 넘는 돈이 빠져나가고, / 결제 문자를 보고 나서야 뒤늦게 알게 됩니다.", zh: "30 天后会怎样？没什么提醒就扣走一万多，看到扣款短信才后知后觉。", click: true },
+        { kr: "그대로 두면 다음 달에도 또 돈이 나갑니다.", zh: "放着不管，下个月还会继续扣钱。", click: true }
+      ]},
+      { slide: 6, title: "Slide 06 · 계속 돈을 내는 이유 3가지 (0:45)", lines: [
+        { kr: "강제가 아닌데도 계속 돈을 내는 이유는 세 가지입니다.", zh: "没人逼我们，却一直交钱的原因有三个。", click: false },
+        { kr: "첫째, 100원은 너무 싸서 고민 없이 시작합니다.", zh: "第一，100 韩元太便宜，没怎么想就开了。", click: true },
+        { kr: "둘째, 바쁘다 보면 날짜를 잊어버리고 / 해지 버튼을 찾기도 귀찮아집니다.", zh: "第二，一忙就忘了日期，找退订按钮也嫌麻烦。", click: true },
+        { kr: "셋째, 습관입니다. / 한 달쯤 쓰다 보면 내 기록이 쌓여서 그냥 남게 됩니다.", zh: "第三是习惯，用一个月攒了个人记录，就懒得退了。", click: true }
+      ]},
+      { slide: 7, title: "Slide 07 · 눈속임(다크 패턴) 사례 (0:45)", lines: [
+        { kr: "여기에 기업의 눈속임도 있습니다. / 이걸 다크 패턴이라고 부릅니다.", zh: "这里面还有企业的套路，叫做暗黑模式。", click: true },
+        { kr: "해지 버튼은 아주 작게 숨기고, / 반대로 계속 쓰는 버튼만 크게 만듭니다.", zh: "把退订按钮藏得很小，只把继续使用的按钮做得很大。", click: true },
+        { kr: "쿠팡 와우 사례입니다. / 월 요금을 4,990원에서 7,890원으로 올릴 때, / 물건 사는 버튼에 요금 인상 동의를 몰래 넣어 큰 문제가 되었습니다.", zh: "比如 Coupang Wow，月费从 4,990 涨到 7,890 韩元时，在买东西的结账按钮里偷偷夹带涨价同意，闹出了大问题。", click: false }
+      ]},
+      { slide: 8, title: "Slide 08 · 현장 챌린지: 구독 해지 체험 (2:00)", lines: [
+        { kr: "간단한 체험 화면을 준비했습니다.", zh: "我准备了一个简单的体验画面。", click: false },
+        { kr: "한 분만 앞으로 나와서 / 100원 구독에 가입하고 바로 끊어 보시겠어요? / 같이 보겠습니다.", zh: "请一位同学上台加入 100 元订阅再马上取消试试，大家一起看看。", click: true },
+        { kr: "▶ Alt+Tab → 브라우저 게임 실행 / 막히면 키보드 H 힌트 (结束后按空格继续)", zh: "（切到浏览器小游戏体验；卡住可按 H 键开提示）", action: true },
+        { kr: "보신 것처럼 가입은 1초도 안 걸렸습니다. / 하지만 끊을 때는 자꾸 막히게 됩니다. / 나와 주셔서 감사합니다.", zh: "大家看到了，加入不到 1 秒，退订却一直被卡住。谢谢上台的同学。", click: false }
+      ]},
+      { slide: 9, title: "Slide 09 · 새로운 3가지 구독 종류 (0:35)", lines: [
+        { kr: "방금 체험한 세 가지 상황이 / 오늘 핵심인 세 가지 구독 종류입니다.", zh: "刚才体验的三种情况，就是今天重点讲的三种订阅类型。", click: false },
+        { kr: "첫째는 약정이 없는 일반 구독, / 둘째는 기간 약속이 있는 약정 구독입니다.", zh: "第一是无约普通订阅，第二是有期限约定的合约订阅。", click: true },
+        { kr: "셋째는 여러 혜택을 하나로 묶은 멤버십입니다. / 기준이 분명해서 서로 겹치지 않습니다.", zh: "第三是打包多种福利的会员。标准清楚，互不重叠。", click: true }
+      ]},
+      { slide: 10, title: "Slide 10 · 유형 1: 무약정 일반 구독 (0:35)", lines: [
+        { kr: "첫 번째 일반 구독은 넷플릭스나 멜론 같은 앱입니다.", zh: "第一种普通订阅是 Netflix、Melon 这类软件。", click: false },
+        { kr: "위약금이 0원입니다. / 언제든 끊을 수 있습니다.", zh: "违约金 0 元，随时可以退。", click: false },
+        { kr: "하지만 1단계처럼 그동안 쌓인 내 기록 때문에 계속 쓰게 되고, / 다른 앱으로 옮겨 처음부터 다시 맞추기도 귀찮아집니다.", zh: "但像第 1 关一样，因为攒了使用记录就会一直用，换新软件重新设置也麻烦。", click: true }
+      ]},
+      { slide: 11, title: "Slide 11 · 유형 2: 기간 약정 구독 (0:40)", lines: [
+        { kr: "두 번째 약정 구독은 2단계에서 본 어도비입니다. / 매달 돈이 나가서 오해하기 쉽습니다.", zh: "第二种合约订阅是第 2 关里的 Adobe，因为按月扣款很容易误会。", click: true },
+        { kr: "하지만 사실은 1년 동안 꼭 써야 하는 계약입니다.", zh: "但实际上是必须用满 1 年的合约。", click: true },
+        { kr: "그래서 14일이 지나서 중간에 끊으면, / 남은 돈의 절반을 위약금으로 내야 합니다.", zh: "所以过了 14 天中途解约，要付剩下费用的一半作为违约金。", click: false }
+      ]},
+      { slide: 12, title: "Slide 12 · 유형 3: 묶음 멤버십 & 비교 (0:45)", lines: [
+        { kr: "세 번째 묶음 멤버십은 3단계에 해당합니다.", zh: "第三种捆绑会员对应第 3 关。", click: true },
+        { kr: "쿠팡 와우는 배송과 영상, 배달을 묶었고 / 구글 원은 AI 기능과 2TB 저장공간을 같이 줍니다.", zh: "Coupang Wow 打包了配送、视频和外卖，Google One 把 AI 和 2TB 云盘绑在一起。", click: true },
+        { kr: "하나만 끊어도 생활이 바로 불편해집니다.", zh: "只要退一个，生活马上不方便。", click: false },
+        { kr: "정리하면 이 세 가지는 각각 습관, 절반 위약금, 생활 불편으로 우리를 붙잡습니다.", zh: "总结一下，这三种分别靠习惯、一半违约金和生活不便留住我们。", click: true }
+      ]},
+      { slide: 13, title: "Slide 13 · 2025년 새 법 변화 (0:40)", lines: [
+        { kr: "이런 눈속임을 막기 위해 올해 법도 바뀌었습니다.", zh: "为了防止这类套路，今年法律也改了。", click: false },
+        { kr: "2025년 2월 14일부터 새 법이 시작되었습니다.", zh: "从 2025 年 2 月 14 日起开始实行新法。", click: false },
+        { kr: "이제 회사는 무료 체험이 유료로 바뀌거나 요금이 오를 때, / 꼭 30일 전에 알려야 합니다.", zh: "现在免费转付费或涨价时，公司必须提前 30 天通知。", click: true },
+        { kr: "소비자가 직접 다시 동의하지 않으면 마음대로 연장할 수 없습니다.", zh: "消费者不亲自再次同意，就不能随便自动续费。", click: true }
+      ]},
+      { slide: 14, title: "Slide 14 · 3가지 예방법 (0:45)", lines: [
+        { kr: "법이 바뀌었지만 직접 챙기는 게 중요합니다.", zh: "虽然法律改了，自己注意也很重要。", click: false },
+        { kr: "첫째, 가입하기 전에 약정 기간과 위약금을 꼭 먼저 확인하세요.", zh: "第一，注册前一定先看清合约期限和违约金。", click: true },
+        { kr: "둘째, 무료 체험을 시작한 날 3일 전 알람을 맞춰 두면 결제일을 안 놓칩니다.", zh: "第二，开免费试用当天定个提前 3 天的闹钟，就不会错过扣款日。", click: true },
+        { kr: "셋째, 발표가 끝나면 휴대폰 설정의 구독 메뉴나 카드 앱을 꼭 한 번 확인해 보시기 바랍니다.", zh: "第三，发表结束后大家一定要去手机设置的订阅或银行卡 App 里检查一下。", click: true }
+      ]},
+      { slide: 15, title: "Slide 15 · 마무리 (0:15)", lines: [
+        { kr: "이상으로 경영학과 Developer이었습니다.", zh: "以上是经营学系Developer的发表。", click: false },
+        { kr: "들어 주셔서 감사합니다. / 질문 있으시면 편하게 말씀해 주세요.", zh: "谢谢大家的聆听，有问题请随时提问。", click: true }
+      ]}
+    ]
+  }
+};
+
+// ==================== 2. 状态管理 ====================
+let activePresetKey = "esg_report";
+let activeSlides = JSON.parse(JSON.stringify(SCRIPT_PRESETS[activePresetKey].slides));
+let flatLines = []; // 扁平化后的可朗读句子数组
+let flatWords = []; // 全局词元表，用于词级实时高亮与单调游标跟读
+let currentIndex = 0;
+let wordCursor = 0;
+let isRunning = false;
+let fontSize = 30;
+
+// 语音识别与音频分析状态
+let recognition = null;
+let recRestartTimer = null;
+let audioCtx = null, analyser = null, micStream = null, vuRaf = null;
+let sessionStartMs = 0, timerInterval = null;
+let lastVoiceMs = 0, stallCount = 0, inStall = false;
+let rmsSamples = []; // 采集讲话时的音量均值
+
+// 纯净无重复语音流（解决 interimResults 重复叠加导致卡死/连跳问题）
+let prevSessionsFinalJamo = "";
+let sessionFinals = [];
+let latestStreamJamo = "";
+let consumedJamoLen = 0;
+
+// 每句表现记录: { visited, startMs, endMs, bestScore, heard, stalls }
+let lineStats = [];
+
+// ==================== 3. 韩语 Jamo 容错标准化与单调游标匹配 ====================
+function stripPronHints(text) {
+  return text.replace(/[\/▶]/g, "").trim();
+}
+
+function numToSinoKo(nStr) {
+  const n = parseInt(nStr, 10);
+  if (isNaN(n) || n < 0 || n > 99999) return nStr;
+  if (n === 0) return "영";
+  const digits = ["", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];
+  const units = ["", "십", "백", "천", "만"];
+  let res = "";
+  const s = String(n);
+  for (let i = 0; i < s.length; i++) {
+    const d = Number(s[i]);
+    const pos = s.length - 1 - i;
+    if (d === 0) continue;
+    res += (d === 1 && pos > 0 && pos < 4 ? "" : digits[d]) + units[pos];
+  }
+  return res;
+}
+
+function normalizeKo(str) {
+  if (!str) return "";
+  let s = stripPronHints(str).toLowerCase();
+  // 常见数字、量词、百分比（프로/퍼센트统一）与英文缩写发音统一
+  const replacements = [
+    [/4,516|4516/g, "사천오백십육"],
+    [/30만\s*7천/g, "삼십만칠천"],
+    [/v1\.0/g, "브이일점영"],
+    [/v1\.1/g, "브이일점일"],
+    [/s3\.5/g, "에스삼점오"],
+    [/esg/g, "이에스지"],
+    [/kanter/g, "캔터"],
+    [/4,990|4990/g, "사천구백구십"],
+    [/7,890|7890/g, "칠천팔백구십"],
+    [/1,200|1200/g, "천이백"],
+    [/30\.6%/g, "삼십점육퍼센트"],
+    [/3만\s*5천/g, "삼만오천"],
+    [/3만\s*9천/g, "삼만구천"],
+    [/8만/g, "팔만"],
+    [/2억/g, "이억"],
+    [/6~12세/g, "육에서십이세"],
+    [/8명/g, "여덟명"],
+    [/4가지/g, "네가지"],
+    [/3명/g, "세명"],
+    [/1명/g, "한명"],
+    [/2tb/g, "이테라바이트"],
+    [/ott/g, "오티티"],
+    [/ai/g, "에이아이"],
+    [/0원/g, "영원"],
+    [/0곳/g, "영곳"],
+    [/(\d+)\.(\d+)/g, (_, a, b) => numToSinoKo(a) + "점" + b.split("").map(d => d === "0" ? "영" : numToSinoKo(d)).join("")],
+    [/(\d+)/g, (_, d) => numToSinoKo(d)],
+    [/프로/g, "퍼센트"],
+    [/%/g, "퍼센트"],
+    [/[^가-힣a-z0-9]/g, ""]
+  ];
+  for (const [re, rep] of replacements) s = s.replace(re, rep);
+  return s;
+}
+
+// 拆分为韩语字母 Jamo，并合并易混元音 (ㅐ/ㅔ -> ㅔ, ㅒ/ㅖ -> ㅖ, ㅙ/ㅞ/ㅚ -> ㅚ) 以容忍 ASR 近音错字
+const JAMO_CHO = ["ㄱ","ㄲ","ㄴ","ㄷ","ㄸ","ㄹ","ㅁ","ㅂ","ㅃ","ㅅ","ㅆ","ㅇ","ㅈ","ㅉ","ㅊ","ㅋ","ㅌ","ㅍ","ㅎ"];
+const JAMO_JUNG = ["ㅏ","ㅔ","ㅑ","ㅖ","ㅓ","ㅔ","ㅕ","ㅖ","ㅗ","ㅘ","ㅚ","ㅚ","ㅛ","ㅜ","ㅝ","ㅚ","ㅟ","ㅠ","ㅡ","ㅢ","ㅣ"];
+const JAMO_JONG = ["","ㄱ","ㄲ","ㄳ","ㄴ","ㄵ","ㄶ","ㄷ","ㄹ","ㄺ","ㄻ","ㄼ","ㄽ","ㄾ","ㄿ","ㅀ","ㅁ","ㅂ","ㅄ","ㅅ","ㅆ","ㅇ","ㅈ","ㅊ","ㅋ","ㅌ","ㅍ","ㅎ"];
+
+function toJamo(normStr) {
+  if (!normStr) return "";
+  let out = "";
+  for (let i = 0; i < normStr.length; i++) {
+    const code = normStr.charCodeAt(i);
+    if (code >= 0xac00 && code <= 0xd7a3) {
+      const idx = code - 0xac00;
+      const cho = Math.floor(idx / 588);
+      const jung = Math.floor((idx % 588) / 28);
+      const jong = idx % 28;
+      out += JAMO_CHO[cho] + JAMO_JUNG[jung] + JAMO_JONG[jong];
+    } else {
+      out += normStr[i];
+    }
+  }
+  return out;
+}
+
+// 滚动一维 LCS 召回率：衡量锚点 a 在片段 b 中的有序覆盖率
+function jamoLcsRatio(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  let prev = new Uint16Array(n + 1);
+  let curr = new Uint16Array(n + 1);
+  for (let i = 1; i <= m; i++) {
+    const ac = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      if (ac === b.charCodeAt(j - 1)) curr[j] = prev[j - 1] + 1;
+      else curr[j] = prev[j] > curr[j - 1] ? prev[j] : curr[j - 1];
+    }
+    const tmp = prev; prev = curr; curr = tmp;
+    curr.fill(0);
+  }
+  return prev[n] / m;
+}
+
+// 在语音流尾窗 haystack 中寻找与 anchor 最匹配的子串得分
+function bestSubstringJamoScore(anchor, haystack) {
+  if (!anchor || !haystack) return 0;
+  const alen = anchor.length;
+  if (haystack.length <= alen + 6) return jamoLcsRatio(anchor, haystack);
+  const winLen = Math.min(haystack.length, Math.round(alen * 1.28) + 4);
+  const step = haystack.length > 48 ? 2 : 1;
+  let best = 0;
+  for (let start = 0; start <= haystack.length - winLen; start += step) {
+    const sc = jamoLcsRatio(anchor, haystack.slice(start, start + winLen));
+    if (sc > best) best = sc;
+    if (best >= 0.94) return best;
+  }
+  // 补查最末尾对齐窗口
+  const tailSc = jamoLcsRatio(anchor, haystack.slice(haystack.length - winLen));
+  return tailSc > best ? tailSc : best;
+}
+
+// ==================== 4. 渲染提词列表 ====================
+function getSpeakerClass(speaker) {
+  if (speaker === "Developer") return "yumin";
+  if (speaker === "박경민") return "kyungmin";
+  if (speaker === "김정평") return "jeongpyeong";
+  return "";
+}
+
+function refreshRangeOptions() {
+  const sel = document.getElementById("slideRange");
+  const preset = SCRIPT_PRESETS[activePresetKey];
+  const opts = preset && preset.ranges ? preset.ranges : [{ value: "all", label: "全篇练习" }];
+  sel.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join("");
+  sel.value = "all";
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function formatKrDisplay(item) {
+  if (item.action) return escapeHtml(item.kr);
+  const parts = item.kr.split(/\s+/);
+  let wPtr = item.firstWordIdx;
+  const rendered = parts.map(tok => {
+    if (tok === "/") return '<span class="slash-sep">/</span>';
+    const w = flatWords[wPtr];
+    if (w && w.raw === tok) {
+      wPtr++;
+      return `<span class="w" id="w-${w.wordIdx}">${escapeHtml(tok)}</span>`;
+    }
+    return escapeHtml(tok);
+  }).join(" ");
+  let html = rendered;
+  if (item.click) html = '<span class="click-badge">[클릭]</span>' + html;
+  if (item.speaker) {
+    const cls = getSpeakerClass(item.speaker);
+    html = `<span class="speaker-badge ${cls ? "speaker-" + cls : ""}">${item.speaker}</span>` + html;
+  }
+  if (item.handoff) {
+    html += `<span class="handoff-badge">🤝 交接 → ${item.handoff}</span>`;
+  }
+  return html;
+}
+
+function buildFlatLines() {
+  const rangeVal = document.getElementById("slideRange").value || "all";
+  let minS = 1, maxS = 999, targetSpeaker = null;
+  if (rangeVal.startsWith("speaker:")) {
+    targetSpeaker = rangeVal.slice("speaker:".length);
+  } else if (rangeVal !== "all") {
+    const [a, b] = rangeVal.split("-").map(Number);
+    minS = a; maxS = b;
+  }
+  flatLines = [];
+  flatWords = [];
+  for (const s of activeSlides) {
+    if (targetSpeaker && s.speaker !== targetSpeaker) continue;
+    if (!targetSpeaker && (s.slide < minS || s.slide > maxS)) continue;
+    s.lines.forEach((ln, idx) => {
+      const lineIdx = flatLines.length;
+      const isAct = !!ln.action;
+      const firstWordIdx = flatWords.length;
+      const lineWordList = [];
+      if (!isAct) {
+        const rawTokens = ln.kr.split(/\s+/).filter(t => t && t !== "/");
+        rawTokens.forEach((tok, localIdx) => {
+          const norm = normalizeKo(tok);
+          const jamo = toJamo(norm);
+          const wObj = {
+            wordIdx: flatWords.length,
+            lineIdx,
+            localIdx,
+            raw: tok,
+            norm,
+            jamo,
+            isLineEnd: localIdx === rawTokens.length - 1
+          };
+          flatWords.push(wObj);
+          lineWordList.push(wObj);
+        });
+      }
+      const lastWordIdx = flatWords.length - 1;
+      const lineNorm = normalizeKo(ln.kr);
+      flatLines.push({
+        id: lineIdx,
+        slide: s.slide,
+        slideTitle: idx === 0 ? s.title : null,
+        speaker: s.speaker || "",
+        handoff: ln.handoff || "",
+        kr: ln.kr,
+        zh: ln.zh || "",
+        click: !!ln.click,
+        action: isAct,
+        cleanText: stripPronHints(ln.kr),
+        norm: lineNorm,
+        jamo: toJamo(lineNorm),
+        firstWordIdx,
+        lastWordIdx: lineWordList.length ? lastWordIdx : firstWordIdx - 1
+      });
+    });
+  }
+  lineStats = flatLines.map(() => ({
+    visited: false, startMs: 0, endMs: 0, bestScore: 0, heard: "", stalls: 0
+  }));
+  currentIndex = 0;
+  wordCursor = 0;
+  renderStage();
+  updateProgressUI();
+}
+
+function renderStage() {
+  const stage = document.getElementById("stage");
+  stage.innerHTML = "";
+  flatLines.forEach((item, idx) => {
+    if (item.slideTitle) {
+      const div = document.createElement("div");
+      div.className = "slide-divider";
+      const spkCls = getSpeakerClass(item.speaker);
+      div.innerHTML = `<span>${item.slideTitle}</span>` +
+        (item.speaker ? `<span class="speaker-badge ${spkCls ? "speaker-" + spkCls : ""}">${item.speaker}</span>` : "");
+      stage.appendChild(div);
+    }
+    const card = document.createElement("div");
+    const roleCls = getSpeakerClass(item.speaker);
+    card.className = "line-card" + (item.action ? " action-card" : "") + (roleCls ? ` role-${roleCls}` : "");
+    card.id = `line-${idx}`;
+    card.onclick = () => jumpToLine(idx, true);
+
+    const meta = document.createElement("div");
+    meta.className = "line-meta";
+    meta.id = `meta-${idx}`;
+
+    const krDiv = document.createElement("div");
+    krDiv.className = "kr-text";
+    krDiv.innerHTML = formatKrDisplay(item);
+
+    const zhDiv = document.createElement("div");
+    zhDiv.className = "zh-text";
+    zhDiv.textContent = item.zh;
+
+    card.appendChild(meta);
+    card.appendChild(krDiv);
+    if (item.zh) card.appendChild(zhDiv);
+    stage.appendChild(card);
+  });
+  highlightCurrent(true);
+}
+
+function syncWordHighlight() {
+  for (let i = 0; i < flatWords.length; i++) {
+    const el = document.getElementById(`w-${i}`);
+    if (!el) continue;
+    el.classList.remove("w-read", "w-now");
+    if (i < wordCursor) el.classList.add("w-read");
+    else if (i === wordCursor && isRunning) el.classList.add("w-now");
+  }
+}
+
+function highlightCurrent(scrollNow = true) {
+  flatLines.forEach((_, idx) => {
+    const el = document.getElementById(`line-${idx}`);
+    if (!el) return;
+    el.classList.remove("active", "done", "next-up");
+    if (idx < currentIndex) el.classList.add("done");
+    else if (idx === currentIndex) el.classList.add("active");
+    else if (idx === currentIndex + 1) el.classList.add("next-up");
+  });
+  syncWordHighlight();
+  updateProgressUI();
+  if (scrollNow) {
+    const activeEl = document.getElementById(`line-${currentIndex}`);
+    if (activeEl) activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+function getLineFirstWordIdx(lineIdx) {
+  for (let i = lineIdx; i < flatLines.length; i++) {
+    if (!flatLines[i].action && flatLines[i].lastWordIdx >= flatLines[i].firstWordIdx) {
+      return flatLines[i].firstWordIdx;
+    }
+  }
+  return flatWords.length;
+}
+
+function jumpToLine(newIdx, manual = false) {
+  if (newIdx < 0 || newIdx >= flatLines.length) return;
+  const now = Date.now();
+  if (isRunning && lineStats[currentIndex] && !lineStats[currentIndex].endMs) {
+    lineStats[currentIndex].endMs = now;
+  }
+  currentIndex = newIdx;
+  wordCursor = getLineFirstWordIdx(newIdx);
+  if (isRunning) {
+    if (!lineStats[currentIndex].visited) {
+      lineStats[currentIndex].visited = true;
+      lineStats[currentIndex].startMs = now;
+    }
+    if (manual) {
+      // 手动跳读时立刻把已消费水位拉到当前流末尾，彻底防止旧语音把光标拉走
+      consumedJamoLen = latestStreamJamo.length;
+    }
+  }
+  highlightCurrent(true);
+}
+
+function updateProgressUI() {
+  document.getElementById("statProgress").textContent = `${Math.min(currentIndex + 1, flatLines.length)} / ${flatLines.length}`;
+  const cur = flatLines[currentIndex];
+  const pill = document.getElementById("speakerPill");
+  const spkEl = document.getElementById("statSpeaker");
+  if (cur && cur.speaker) {
+    pill.style.display = "";
+    spkEl.textContent = cur.speaker;
+    const cls = getSpeakerClass(cur.speaker);
+    spkEl.style.color = cls === "yumin" ? "#38bdf8" : cls === "kyungmin" ? "#34d399" : "#a78bfa";
+  } else {
+    pill.style.display = "none";
+  }
+}
+
+function updateLineMetaBadge(idx) {
+  const meta = document.getElementById(`meta-${idx}`);
+  if (!meta) return;
+  const st = lineStats[idx];
+  if (!st || flatLines[idx].action) return;
+  const pct = Math.round(st.bestScore * 100);
+  if (pct >= 55) meta.innerHTML = `<span class="tag-ok">✓ ${pct}%</span>`;
+  else if (pct > 0) meta.innerHTML = `<span class="tag-warn">匹配 ${pct}%</span>`;
+}
+
+// ==================== 5. 麦克风音量与语音跟随引擎 ====================
+async function startAudioMonitor() {
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const source = audioCtx.createMediaStreamSource(micStream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 512;
+  source.connect(analyser);
+
+  const data = new Uint8Array(analyser.fftSize);
+  lastVoiceMs = Date.now();
+  inStall = false;
+
+  function loop() {
+    if (!isRunning) return;
+    analyser.getByteTimeDomainData(data);
+    let sumSq = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = (data[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / data.length);
+    const pct = Math.min(100, Math.round(rms * 360));
+    document.getElementById("vuFill").style.width = pct + "%";
+
+    const now = Date.now();
+    // 判定是否在讲话（RMS > 0.022 视为有效人声）
+    if (rms > 0.022) {
+      rmsSamples.push(rms);
+      lastVoiceMs = now;
+      inStall = false;
+    } else if (!flatLines[currentIndex]?.action) {
+      // 非视频/游戏动作卡时，静音超过 2.6 秒计为一次卡壳停顿
+      if (!inStall && now - lastVoiceMs > 2600 && now - sessionStartMs > 2800) {
+        inStall = true;
+        stallCount++;
+        if (lineStats[currentIndex]) lineStats[currentIndex].stalls++;
+        document.getElementById("statStall").textContent = `${stallCount} 次`;
+      }
+    }
+    vuRaf = requestAnimationFrame(loop);
+  }
+  loop();
+}
+
+function stopAudioMonitor() {
+  if (vuRaf) cancelAnimationFrame(vuRaf);
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+  document.getElementById("vuFill").style.width = "0%";
+}
+
+function buildAnchorJamo(k) {
+  const w = flatWords[k];
+  if (!w) return "";
+  let anchor = w.jamo;
+  let j = k - 1;
+  // 至少带 1 个同句前词（防止单凭 입니다/하겠습니다 等高频词尾误跳），并扩展至 >= 12 Jamo
+  while (j >= 0 && flatWords[j].lineIdx === w.lineIdx && (k - j === 1 || (anchor.length < 13 && (k - j) <= 2))) {
+    anchor = flatWords[j].jamo + anchor;
+    j--;
+  }
+  return anchor;
+}
+
+function getSensitivityConfig() {
+  const val = document.getElementById("sensitivitySelect")?.value || "high";
+  if (val === "strict") return { baseThresh: 0.76, maxLook: 28 };
+  if (val === "normal") return { baseThresh: 0.70, maxLook: 34 };
+  return { baseThresh: 0.64, maxLook: 40 };
+}
+
+function processSpeechStream(fullStreamJamo, liveDisplay) {
+  if (!isRunning) return;
+  latestStreamJamo = fullStreamJamo;
+  if (liveDisplay) {
+    document.getElementById("liveTranscript").textContent = "🎙️ " + liveDisplay.slice(-46);
+  }
+  if (!flatWords.length || wordCursor >= flatWords.length) return;
+
+  // 仅取自上次推进后新增的语音尾窗（保留 6 Jamo 重叠防切词断层）
+  const freshStart = Math.max(0, consumedJamoLen - 6);
+  const freshJamo = fullStreamJamo.slice(freshStart);
+  const recentJamo = freshJamo.slice(-72);
+  if (recentJamo.length < 4) return;
+
+  const { baseThresh, maxLook } = getSensitivityConfig();
+  const maxK = Math.min(flatWords.length - 1, wordCursor + maxLook);
+  let bestK = -1;
+  let bestScore = 0;
+
+  for (let k = wordCursor; k <= maxK; k++) {
+    const anchor = buildAnchorJamo(k);
+    if (!anchor || anchor.length < 3) continue;
+    const step = k - wordCursor;
+    let req = baseThresh;
+    if (step > 14) {
+      req = Math.max(0.86, baseThresh + 0.20);
+      if (anchor.length < 16) continue; // 跨整句远跳追回必须有长锚点高置信度
+    } else if (step > 5) {
+      req = Math.max(0.82, baseThresh + 0.16);
+      if (anchor.length < 13) continue; // 远跳必须有足够长的独有锚点，防高频尾词或凑字误跳
+    } else if (step > 2) {
+      req = baseThresh + 0.05;
+    }
+
+    const sc = bestSubstringJamoScore(anchor, recentJamo);
+    if (sc >= req) {
+      bestK = k;
+      bestScore = sc;
+    }
+  }
+
+  if (bestK !== -1) {
+    const hitWord = flatWords[bestK];
+    const hitLineIdx = hitWord.lineIdx;
+    // 更新命中句及中间跨过句子的统计得分
+    for (let li = currentIndex; li <= hitLineIdx; li++) {
+      const ln = flatLines[li];
+      if (!ln || ln.action) continue;
+      lineStats[li].visited = true;
+      if (!lineStats[li].startMs) lineStats[li].startMs = Date.now();
+      const sScore = li === hitLineIdx ? Math.max(lineStats[li].bestScore, bestScore) : Math.max(lineStats[li].bestScore, 0.72);
+      lineStats[li].bestScore = Math.min(1, sScore);
+      if (liveDisplay) lineStats[li].heard = liveDisplay.slice(-60);
+      updateLineMetaBadge(li);
+    }
+
+    // 计算下一步光标位置：若已到句尾，或当前句只剩 <= 1 个极短尾词 (norm <= 4，如 입니다/합니다)，丝滑翻到下一句
+    let nextCursor = bestK + 1;
+    const hitLine = flatLines[hitLineIdx];
+    if (hitWord.isLineEnd) {
+      nextCursor = getLineFirstWordIdx(hitLineIdx + 1);
+    } else if (bestK + 1 === hitLine.lastWordIdx) {
+      const remWord = flatWords[bestK + 1];
+      if (remWord && remWord.norm.length <= 4) {
+        nextCursor = getLineFirstWordIdx(hitLineIdx + 1);
+      }
+    }
+
+    wordCursor = Math.min(flatWords.length, nextCursor);
+    const targetLineIdx = wordCursor < flatWords.length ? flatWords[wordCursor].lineIdx : flatLines.length - 1;
+    if (targetLineIdx !== currentIndex) {
+      advanceToLine(targetLineIdx);
+    } else {
+      syncWordHighlight();
+    }
+
+    // 消费水位推进到当前流末尾附近，防止同一段 interim 重复触发连跳
+    consumedJamoLen = Math.max(consumedJamoLen, fullStreamJamo.length - 4);
+  }
+
+  updateLiveCpm();
+}
+
+// 兼容测试或单句直喂接口：isFinal=true 归档到 prevSessionsFinalJamo，false 仅作为临时尾窗不重复累加
+function processRecognizedSpeech(fullChunk, isFinal = true) {
+  if (!isRunning || !fullChunk || !fullChunk.trim()) return;
+  const chunkJamo = toJamo(normalizeKo(fullChunk));
+  if (!chunkJamo) return;
+  let stream;
+  if (isFinal) {
+    prevSessionsFinalJamo += chunkJamo;
+    sessionFinals = [];
+    stream = prevSessionsFinalJamo;
+  } else {
+    stream = prevSessionsFinalJamo + toJamo(normalizeKo(sessionFinals.join(""))) + chunkJamo;
+  }
+  processSpeechStream(stream, fullChunk);
+}
+
+function advanceToLine(targetIdx) {
+  if (targetIdx < 0 || targetIdx >= flatLines.length) return;
+  const now = Date.now();
+  if (lineStats[currentIndex] && !lineStats[currentIndex].endMs) {
+    lineStats[currentIndex].endMs = now;
+  }
+  currentIndex = targetIdx;
+  if (!lineStats[currentIndex].visited) {
+    lineStats[currentIndex].visited = true;
+    lineStats[currentIndex].startMs = now;
+  }
+  highlightCurrent(true);
+}
+
+function updateLiveCpm() {
+  const elapsedMin = (Date.now() - sessionStartMs) / 60000;
+  if (elapsedMin < 0.08) return;
+  let readChars = 0;
+  for (let i = 0; i <= currentIndex; i++) {
+    if (!flatLines[i].action) readChars += flatLines[i].cleanText.replace(/\s+/g, "").length;
+  }
+  const cpm = Math.round(readChars / elapsedMin);
+  document.getElementById("statCpm").textContent = `${cpm} 字/分`;
+}
+
+function initSpeechRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) return null;
+  const rec = new SpeechRecognition();
+  rec.lang = "ko-KR";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+
+  rec.onresult = (event) => {
+    let interimText = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const t = event.results[i][0].transcript;
+      if (event.results[i].isFinal) {
+        sessionFinals[i] = t;
+      } else {
+        interimText += t;
+      }
+    }
+    const finalJoined = sessionFinals.filter(Boolean).join(" ");
+    const liveDisplay = (finalJoined.slice(-36) + " " + interimText).trim();
+    const fullStreamJamo = prevSessionsFinalJamo + toJamo(normalizeKo(finalJoined + interimText));
+    processSpeechStream(fullStreamJamo, liveDisplay);
+  };
+
+  rec.onerror = (e) => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    if (e.error === "not-allowed" || e.error === "audio-capture") {
+      document.getElementById("statStatus").textContent = "麦克风权限或设备不可用，请在地址栏允许麦克风";
+      stopPractice(false);
+    } else if (e.error === "network") {
+      document.getElementById("statStatus").textContent = "Chrome 语音识别需联网，当前网络受限（可用空格手动翻句）";
+    }
+  };
+
+  // Chrome 语音识别静音或会话超时断开后，归档已定稿文本并异步 180ms 静默续连
+  rec.onend = () => {
+    if (!isRunning) return;
+    const archived = sessionFinals.filter(Boolean).join("");
+    if (archived) prevSessionsFinalJamo += toJamo(normalizeKo(archived));
+    sessionFinals = [];
+    clearTimeout(recRestartTimer);
+    recRestartTimer = setTimeout(() => {
+      if (!isRunning) return;
+      try {
+        recognition = initSpeechRecognition();
+        recognition.start();
+      } catch (_) {}
+    }, 180);
+  };
+  return rec;
+}
+
+// ==================== 6. 开始 / 结束 / 重置流程 ====================
+async function startPractice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    alert("当前浏览器不支持 Web Speech API，请使用 Google Chrome 打开 http://127.0.0.1:8765");
+    return;
+  }
+
+  isRunning = true;
+  sessionStartMs = Date.now();
+  stallCount = 0;
+  rmsSamples = [];
+  prevSessionsFinalJamo = "";
+  sessionFinals = [];
+  latestStreamJamo = "";
+  consumedJamoLen = 0;
+  wordCursor = getLineFirstWordIdx(currentIndex);
+  document.getElementById("statStall").textContent = "0 次";
+  document.getElementById("statCpm").textContent = "-- 字/分";
+
+  // 初始化当前句计时与词高亮
+  if (lineStats[currentIndex]) {
+    lineStats[currentIndex].visited = true;
+    lineStats[currentIndex].startMs = sessionStartMs;
+  }
+  syncWordHighlight();
+
+  // 先在用户点击手势内同步启动语音识别，再异步开启音量条监测
+  recognition = initSpeechRecognition();
+  try { recognition.start(); } catch (_) {}
+
+  document.getElementById("liveDot").classList.add("live");
+  document.getElementById("statStatus").textContent = "正在监听韩语语音…";
+  document.getElementById("btnStart").disabled = true;
+  document.getElementById("btnStop").disabled = false;
+
+  try {
+    await startAudioMonitor();
+  } catch (err) {
+    document.getElementById("statStatus").textContent = "语音跟随已开启（音量条未授权，不影响跟读）";
+  }
+
+  clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    const sec = Math.floor((Date.now() - sessionStartMs) / 1000);
+    const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    document.getElementById("statTimer").textContent = `${mm}:${ss}`;
+    updateLiveCpm();
+  }, 500);
+}
+
+function stopPractice(showReport = true) {
+  if (!isRunning) return;
+  isRunning = false;
+  clearTimeout(recRestartTimer);
+  if (lineStats[currentIndex] && !lineStats[currentIndex].endMs) {
+    lineStats[currentIndex].endMs = Date.now();
+  }
+  clearInterval(timerInterval);
+  if (recognition) {
+    recognition.onend = null;
+    try { recognition.stop(); } catch (_) {}
+    recognition = null;
+  }
+  stopAudioMonitor();
+  syncWordHighlight();
+
+  document.getElementById("liveDot").classList.remove("live");
+  document.getElementById("statStatus").textContent = "练习已结束";
+  document.getElementById("btnStart").disabled = false;
+  document.getElementById("btnStop").disabled = true;
+
+  if (showReport) {
+    const report = evaluatePerformance();
+    saveHistory(report);
+    renderReportModal(report);
+    openModal("reportModal");
+  }
+}
+
+function resetPractice() {
+  stopPractice(false);
+  prevSessionsFinalJamo = "";
+  sessionFinals = [];
+  latestStreamJamo = "";
+  consumedJamoLen = 0;
+  buildFlatLines();
+  document.getElementById("statTimer").textContent = "00:00";
+  document.getElementById("statCpm").textContent = "-- 字/分";
+  document.getElementById("statStall").textContent = "0 次";
+  document.getElementById("statStatus").textContent = "已重置（点击开始练习）";
+  document.getElementById("liveTranscript").textContent = "实时识别字幕将显示在这里…";
+}
+
+// ==================== 7. 五维打分 & 教练建议引擎 ====================
+function evaluatePerformance() {
+  const totalSec = Math.max(1, Math.round((Date.now() - sessionStartMs) / 1000));
+  const spokenLines = flatLines
+    .map((ln, i) => ({ ln, st: lineStats[i], idx: i }))
+    .filter(x => !x.ln.action);
+
+  const visitedLines = spokenLines.filter(x => x.idx <= currentIndex || x.st.visited || x.st.bestScore > 0);
+  const evalSet = visitedLines.length > 0 ? visitedLines : spokenLines.slice(0, 1);
+
+  // 1) 内容准确度 (30 分)
+  const avgMatch = evalSet.reduce((acc, x) => acc + x.st.bestScore, 0) / evalSet.length;
+  const coverageRatio = evalSet.length / spokenLines.length;
+  const accScore = Math.round(Math.min(30, (avgMatch * 0.78 + coverageRatio * 0.22) * 34));
+
+  // 2) 流利度与卡壳控制 (25 分)
+  const fluencyScore = Math.max(5, Math.round(25 - stallCount * 2.8));
+
+  // 3) 语速节奏 (20 分) - 理想区间 190 ~ 255 无空格字/分
+  const readChars = evalSet.reduce((acc, x) => acc + x.ln.cleanText.replace(/\s+/g, "").length, 0);
+  const cpm = Math.round(readChars / (totalSec / 60));
+  let paceScore = 20;
+  let paceLabel = "刚刚好（从容自然）";
+  if (cpm < 150) { paceScore = 11; paceLabel = "偏慢（容易拖超时，注意衔接）"; }
+  else if (cpm < 190) { paceScore = 16; paceLabel = "略慢（可稍微连贯一点）"; }
+  else if (cpm > 300) { paceScore = 10; paceLabel = "明显过快（听众跟不上，容易吞音）"; }
+  else if (cpm > 255) { paceScore = 15; paceLabel = "略快（遇到 / 处多停半秒）"; }
+
+  // 4) 音量与气场 (15 分)
+  const avgRms = rmsSamples.length
+    ? rmsSamples.reduce((a, b) => a + b, 0) / rmsSamples.length
+    : 0;
+  let volScore = 12;
+  let volLabel = "声音清晰适中";
+  if (avgRms < 0.032) { volScore = 7; volLabel = "声音偏小（教室后排可能听不清）"; }
+  else if (avgRms < 0.05) { volScore = 12; volLabel = "音量正常（上台可再放大 20%）"; }
+  else if (avgRms <= 0.16) { volScore = 15; volLabel = "声音洪亮稳健，气场很好"; }
+  else { volScore = 13; volLabel = "声音很响亮（离麦稍微远一点防爆音）"; }
+
+  // 5) 时长控制 (10 分) - 结合当前剧本与所选范围估算
+  const preset = SCRIPT_PRESETS[activePresetKey] || { extraMin: 0, idealMinRange: [4.5, 6.5] };
+  const rangeVal = document.getElementById("slideRange").value || "all";
+  const allChars = spokenLines.reduce((acc, x) => acc + x.ln.cleanText.replace(/\s+/g, "").length, 0);
+  const estSpeechMin = cpm > 40 ? (allChars / cpm) : (allChars / 220);
+  const extra = rangeVal === "all" ? (preset.extraMin || 0) : 0;
+  const estTotalMin = +(estSpeechMin + extra).toFixed(1);
+  let timeScore = 10;
+  if (rangeVal === "all") {
+    const [minIdeal, maxIdeal] = preset.idealMinRange || [4.5, 6.5];
+    if (estTotalMin < minIdeal - 1.5 || estTotalMin > maxIdeal + 2.0) timeScore = 5;
+    else if (estTotalMin < minIdeal || estTotalMin > maxIdeal) timeScore = 8;
+  } else {
+    // 单角色或局部练习：按理想语速 190~255 字/分评估节奏稳定度
+    timeScore = cpm >= 180 && cpm <= 265 ? 10 : 7;
+  }
+
+  const totalScore = Math.min(100, accScore + fluencyScore + paceScore + volScore + timeScore);
+  const grade = totalScore >= 90 ? "A+ 稳拿高分" : totalScore >= 80 ? "A- 表现很稳" : totalScore >= 70 ? "B+ 再顺一遍就稳了" : "B 建议重点练薄弱句";
+
+  // 找出最需要加强的 Top 3 句子（匹配率低 或 发生卡壳）
+  const issues = evalSet
+    .map(x => {
+      const penalty = (1 - x.st.bestScore) * 100 + x.st.stalls * 35;
+      let tag = "建议多顺两遍";
+      if (x.st.stalls > 0 && x.st.bestScore < 0.5) tag = `卡壳 ${x.st.stalls} 次 · 发音模糊`;
+      else if (x.st.stalls > 0) tag = `句内卡壳 ${x.st.stalls} 次`;
+      else if (x.st.bestScore < 0.45) tag = "漏读或识别偏差较大";
+      return { ...x, penalty, tag };
+    })
+    .filter(x => x.st.bestScore < 0.65 || x.st.stalls > 0)
+    .sort((a, b) => b.penalty - a.penalty)
+    .slice(0, 3);
+
+  // 生成针对性中文教练建议
+  const tips = [];
+  if (cpm > 255) {
+    tips.push(`你的当前语速约 ${cpm} 字/分，稍微偏快。上台紧张时还会更快，建议在每个「/」和句号处强制停顿 0.5 秒，顺便看一眼台下同学。`);
+  } else if (cpm < 185) {
+    tips.push(`当前语速约 ${cpm} 字/分，稍微偏慢，当前范围预计用时 ${estTotalMin} 分钟。可以把短句连起来读，不用逐字停顿。`);
+  } else {
+    tips.push(`语速控制非常舒服（约 ${cpm} 字/分），当前范围预计用时 ${estTotalMin} 分钟，节奏稳健自然。`);
+  }
+
+  if (stallCount >= 3) {
+    tips.push(`本次出现 ${stallCount} 次超过 2.6 秒的卡壳停顿。上台如果突然忘词，千万别低头干沉默，直接看一眼大屏幕 PPT 关键词，用“여기서 중요한 점은요...”顺过去。`);
+  } else if (stallCount === 0) {
+    tips.push(`全程几乎零卡壳，节奏连贯度非常棒！保持这种从容度即可。`);
+  } else {
+    tips.push(`只卡壳了 ${stallCount} 次，已经很流畅了。把下方标出的薄弱句连续大声读 3 遍形成肌肉记忆。`);
+  }
+
+  if (avgRms < 0.045) {
+    tips.push(`音量偏轻（${volLabel}）。教室空间较大，上台时对着坐在最后一排的同学说话，把每个句尾的「~습니다 / ~입니다」发饱满。`);
+  } else {
+    tips.push(`声音洪亮度和稳定性不错（${volLabel}），上台保持抬头看听众，气场会很稳。`);
+  }
+
+  if (activePresetKey === "healthlife") {
+    if (avgMatch < 0.6) {
+      tips.push(`部分韩语数字或专有名词（如 2025년、43%、30.6%、3만 5천 원、2억 원、1,200팀）识别匹配度偏低。念数字时故意放慢 30%，收音发清楚，听感会立刻提升一个档次。`);
+    }
+    tips.push(`三人交接提醒：Slide 5 末句「박경민 발표자가 설명드리겠습니다」和 Slide 10 末句「김정평 발표자가 말씀드리겠습니다」说完后，停顿 1 秒并眼神示意下一位接棒，同时同步翻页。`);
+  } else {
+    if (avgMatch < 0.6) {
+      tips.push(`部分韩语发音或数字（如 4,990원、7,890원、2025년 2월 14일）识别匹配度偏低。念数字时故意放慢 30%，收音发清楚，教授听感会立刻提升一个档次。`);
+    }
+    tips.push(`现场互动提醒：第 3 页放完 28 秒视频后停 1 秒等大家笑完再开口；第 8 页请同学玩小游戏如果对方卡住超过 20 秒，记得按键盘 H 键开提示帮他通关，把控好时间。`);
+  }
+
+  return {
+    timestamp: new Date().toLocaleString("zh-CN", { hour12: false }),
+    totalScore, grade, totalSec, cpm, stallCount, estTotalMin,
+    dims: [
+      { name: "内容准确度", score: accScore, max: 30, desc: `平均匹配 ${Math.round(avgMatch * 100)}%` },
+      { name: "流利度与停顿", score: fluencyScore, max: 25, desc: `卡壳 ${stallCount} 次` },
+      { name: "语速节奏", score: paceScore, max: 20, desc: `${cpm} 字/分 · ${paceLabel}` },
+      { name: "音量与气场", score: volScore, max: 15, desc: volLabel },
+      { name: "总时长控制", score: timeScore, max: 10, desc: `预计总计 ${estTotalMin} 分钟` }
+    ],
+    issues, tips
+  };
+}
+
+function renderReportModal(r) {
+  const color = r.totalScore >= 85 ? "var(--green)" : r.totalScore >= 70 ? "var(--accent)" : "var(--amber)";
+  const dimHtml = r.dims.map(d => {
+    const pct = Math.round((d.score / d.max) * 100);
+    return `
+      <div class="dim-row">
+        <span>${d.name}</span>
+        <div class="dim-bar-bg"><div class="dim-bar-fill" style="width:${pct}%"></div></div>
+        <span style="text-align:right;font-weight:700;">${d.score} / ${d.max}</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--muted);margin:-6px 0 4px 145px;">${d.desc}</div>
+    `;
+  }).join("");
+
+  const issueHtml = r.issues.length ? r.issues.map(it => `
+    <div class="issue-card ${it.st.stalls > 0 ? "severe" : ""}">
+      <div class="issue-top">
+        <span class="issue-badge">Slide ${it.ln.slide}${it.ln.speaker ? " · " + it.ln.speaker : ""} · ${it.tag}</span>
+        <button onclick="practiceFromLine(${it.idx})">🔁 从这句重练</button>
+      </div>
+      <div class="issue-orig">原句：${it.ln.kr}</div>
+      <div class="issue-heard">麦克风识别到：${it.st.heard || "（未识别到清晰语音或跳读）"}</div>
+    </div>
+  `).join("") : `<p style="color:var(--green);font-size:14px;">🎉 本次已读句子表现非常稳，没有明显卡壳或漏读句！</p>`;
+
+  const tipsHtml = r.tips.map(t => `<li>${t}</li>`).join("");
+
+  document.getElementById("reportBody").innerHTML = `
+    <div class="score-hero">
+      <div class="score-circle" style="border-color:${color}">
+        <div class="score-num" style="color:${color}">${r.totalScore}</div>
+        <div class="score-grade">${r.grade}</div>
+      </div>
+      <div class="dim-list">${dimHtml}</div>
+    </div>
+    <div class="report-section">
+      <h3>🎯 重点改进建议（明天上台直接照做）</h3>
+      <ul class="coach-list">${tipsHtml}</ul>
+    </div>
+    <div class="report-section">
+      <h3>🔍 最需要多练两遍的句子（Top 3）</h3>
+      ${issueHtml}
+    </div>
+  `;
+}
+
+function practiceFromLine(idx) {
+  closeModal("reportModal");
+  jumpToLine(idx, true);
+  startPractice();
+}
+
+// ==================== 8. 本地历史记录 & 稿件编辑 ====================
+const HISTORY_KEY = "example-univ_speech_coach_history_v1";
+function saveHistory(r) {
+  const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+  list.unshift({ time: r.timestamp, score: r.totalScore, grade: r.grade, cpm: r.cpm, stalls: r.stallCount, estMin: r.estTotalMin });
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 20)));
+}
+
+function renderHistory() {
+  const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+  const body = document.getElementById("historyBody");
+  if (!list.length) {
+    body.innerHTML = `<p style="color:var(--muted);font-size:14px;">还没有练习记录，点击顶部「开始麦克风练习」读完一次即可自动记录。</p>`;
+    return;
+  }
+  body.innerHTML = list.map((it, i) => `
+    <div class="history-item">
+      <span><strong>#${list.length - i}</strong> · ${it.time}</span>
+      <span>语速 ${it.cpm} 字/分 · 卡壳 ${it.stalls} 次 · 预计 ${it.estMin} 分</span>
+      <strong style="color:var(--accent);font-size:16px;">${it.score} 分 (${it.grade})</strong>
+    </div>
+  `).join("");
+}
+
+function openModal(id) { document.getElementById(id).classList.add("open"); }
+function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+
+function slidesToPlainText(slides) {
+  return slides.map(s => {
+    const spk = s.speaker ? ` [${s.speaker}]` : "";
+    return `# ${s.title}${spk}\n` + s.lines.filter(l => !l.action).map(l => l.kr).join("\n");
+  }).join("\n\n");
+}
+
+function parseCustomScript(raw) {
+  const blocks = raw.split(/\n+/).map(s => s.trim()).filter(Boolean);
+  const res = [];
+  let curSlide = { slide: 1, title: "自定义稿件 · 第 1 段", speaker: "", lines: [] };
+  for (const line of blocks) {
+    if (line.startsWith("#")) {
+      if (curSlide.lines.length) res.push(curSlide);
+      const rawTitle = line.replace(/^#+\s*/, "");
+      const m = rawTitle.match(/^(.*?)\s*\[([^\]]+)\]\s*$/);
+      curSlide = {
+        slide: res.length + 1,
+        title: m ? m[1].trim() : rawTitle,
+        speaker: m ? m[2].trim() : "",
+        lines: []
+      };
+    } else {
+      curSlide.lines.push({ kr: line, zh: "", click: false });
+    }
+  }
+  if (curSlide.lines.length) res.push(curSlide);
+  return res.length ? res : JSON.parse(JSON.stringify(SCRIPT_PRESETS[activePresetKey].slides));
+}
+
+// ==================== 9. 事件绑定与初始化 ====================
+document.getElementById("scriptPreset").onchange = (e) => {
+  stopPractice(false);
+  activePresetKey = e.target.value;
+  activeSlides = JSON.parse(JSON.stringify(SCRIPT_PRESETS[activePresetKey].slides));
+  refreshRangeOptions();
+  buildFlatLines();
+};
+document.getElementById("btnStart").onclick = startPractice;
+document.getElementById("btnStop").onclick = () => stopPractice(true);
+document.getElementById("btnReset").onclick = resetPractice;
+document.getElementById("slideRange").onchange = () => { stopPractice(false); buildFlatLines(); };
+
+document.getElementById("btnFontPlus").onclick = () => {
+  fontSize = Math.min(48, fontSize + 3);
+  document.documentElement.style.setProperty("--font-size", fontSize + "px");
+};
+document.getElementById("btnFontMinus").onclick = () => {
+  fontSize = Math.max(20, fontSize - 3);
+  document.documentElement.style.setProperty("--font-size", fontSize + "px");
+};
+document.getElementById("btnToggleZh").onclick = (e) => {
+  document.getElementById("stage").classList.toggle("hide-zh");
+  e.target.classList.toggle("active-toggle");
+};
+
+document.getElementById("btnEdit").onclick = () => {
+  document.getElementById("customScriptInput").value = slidesToPlainText(activeSlides);
+  openModal("editModal");
+};
+document.getElementById("btnRestoreDefault").onclick = () => {
+  activeSlides = JSON.parse(JSON.stringify(SCRIPT_PRESETS[activePresetKey].slides));
+  refreshRangeOptions();
+  buildFlatLines();
+  closeModal("editModal");
+};
+document.getElementById("btnApplyCustom").onclick = () => {
+  activeSlides = parseCustomScript(document.getElementById("customScriptInput").value);
+  document.getElementById("slideRange").value = "all";
+  buildFlatLines();
+  closeModal("editModal");
+};
+document.getElementById("btnHistory").onclick = () => { renderHistory(); openModal("historyModal"); };
+document.getElementById("btnClearHistory").onclick = () => {
+  localStorage.removeItem(HISTORY_KEY);
+  renderHistory();
+};
+
+// 键盘快捷键（不干扰输入框）
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  if (e.code === "ArrowDown" || e.code === "Space") {
+    e.preventDefault();
+    jumpToLine(currentIndex + 1, true);
+  } else if (e.code === "ArrowUp") {
+    e.preventDefault();
+    jumpToLine(currentIndex - 1, true);
+  }
+});
+
+// 检测浏览器语音引擎支持状态
+(function checkEnv() {
+  const hasSR = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const el = document.getElementById("envTip");
+  if (hasSR) {
+    el.innerHTML = '<span style="color:var(--green)">✓ 已检测到浏览器语音识别引擎 (ko-KR)</span>';
+  } else {
+    el.innerHTML = '<span style="color:var(--amber)">⚠ 当前浏览器不支持语音识别，请用 Chrome 打开</span>';
+  }
+})();
+
+refreshRangeOptions();
+buildFlatLines();
+</script>
+</body>
+</html>
